@@ -14,7 +14,9 @@ async function buildApp() {
   } else if (secret.length < 32) throw new Error("SESSION_SECRET minimal 32 karakter");
   const { createApp } = await import("./app.js");
   const { createDb } = await import("./db.js");
-  return createApp(createDb(process.env.DATABASE_URL), { secret, production });
+  const { ADMIN_USERNAME: au, ADMIN_PASSWORD: ap } = process.env;
+  if (au && ap && ap.length < 8) console.warn("PERINGATAN: ADMIN_PASSWORD kurang dari 8 karakter - mudah ditebak. Ganti dengan yang lebih kuat.");
+  return createApp(createDb(process.env.DATABASE_URL), { secret, production, adminEnv: au && ap ? { username: au, password: ap } : null });
 }
 
 // Bila konfigurasi/modul bermasalah, server tetap hidup dan menampilkan penyebabnya

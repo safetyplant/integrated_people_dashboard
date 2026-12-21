@@ -24,7 +24,7 @@ test.before(async () => {
   const q = async (t, p) => (await pg.query(t, p)).rows;
   await seedAll(q, rd("seed.sample.json"), { healthDemo: rd("demo-health.json") });
   await q("INSERT INTO users(username,pw_hash,role) VALUES('admin',$1,'admin'),('tamu',$2,'viewer')", [bcrypt.hashSync("rahasia-admin-1", 4), bcrypt.hashSync("rahasia-tamu-1", 4)]);
-  const app = createApp({ query: q }, { secret: "x".repeat(40) });
+  const app = createApp({ query: q }, { secret: "x".repeat(40), adminEnv: { username: "Admin", password: "env-pass-123" } });
   server = http.createServer(app).listen(0);
   base = "http://127.0.0.1:" + server.address().port;
 });
@@ -37,7 +37,14 @@ test("health check tanpa login", async () => {
 });
 
 test("login: wajib, salah ditolak, benar berhasil", async () => {
-  assert.equal((await call("GET", "/api/data")).status, 401);
+  assert.equal((await call("GET", "/api/data", null, "anon")).status, 200); // mode lihat terbuka
+  assert.equal((await call("POST", "/api/simper", { nama: "x", nrp: "x1" }, "anon")).status, 401); // ubah data butuh login
+  assert.equal((await call("GET", "/api/me", null, "anon")).status, 401);
+  assert.equal((await call("POST", "/api/login", { username: "ADMIN", password: "salah" }, "env")).status, 401);
+  assert.equal((await call("POST", "/api/login", { username: "ADMIN", password: "env-pass-123" }, "env")).body.user.role, "admin");
+  const envAdd = await call("POST", "/api/simper", { nama: "dari env", nrp: "ENV-1", status: "Belum test" }, "env");
+  assert.equal(envAdd.status, 200);
+  assert.equal((await call("DELETE", "/api/simper/" + envAdd.body.id, null, "env")).status, 200);
   assert.equal((await call("POST", "/api/login", { username: "admin", password: "salah" })).status, 401);
   assert.equal((await call("POST", "/api/login", { username: "admin", password: "rahasia-admin-1" })).status, 200);
   assert.equal((await call("POST", "/api/login", { username: "tamu", password: "rahasia-tamu-1" }, "tamu")).body.user.role, "viewer");
