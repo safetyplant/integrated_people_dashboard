@@ -106,6 +106,21 @@ nav button{transform:perspective(520px) rotateX(var(--rx,0deg)) rotateY(var(--ry
 nav button:hover{transform:perspective(520px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg)) translateY(-4px) scale(1.05)}
 .xb{display:flex;gap:6px;flex-wrap:wrap}
 nav button{flex:none}
+/* lebar penuh + gaya Recom & Riwayat */
+main{max-width:none;padding:14px 16px}
+svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;margin-right:6px}
+nav{min-width:0;gap:8px}nav button{padding:8px 14px}
+@media(max-width:1500px){nav button{padding:8px 10px;font-size:11px}nav svg.i{display:none}.top .u{font-size:0}.top .u .bt{font-size:12px}}
+.ks{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.card h3{border-left:4px solid var(--lime);padding-left:8px;line-height:1.2}
+.tw{padding:0 2px 6px}
+.tw table:not(:has(.rc)){border-collapse:separate;border-spacing:0 8px}
+.tw table:not(:has(.rc)) th{border:0;text-transform:uppercase;font-size:11px;letter-spacing:.06em;padding:10px 12px}
+.tw table:not(:has(.rc)) th:first-child{border-radius:12px 0 0 12px}.tw table:not(:has(.rc)) th:last-child{border-radius:0 12px 12px 0}
+.tw table:not(:has(.rc)) td{border:0;padding:9px 12px;background:linear-gradient(180deg,var(--card),color-mix(in srgb,#14b8a6 9%,var(--card)));box-shadow:inset 0 -2px 0 color-mix(in srgb,#0b7f77 18%,transparent),0 6px 9px -6px rgba(5,60,58,.4)}
+.tw table:not(:has(.rc)) td:first-child{border-radius:12px 0 0 12px;box-shadow:inset 4px 0 0 #0f9d8f,0 6px 9px -6px rgba(5,60,58,.4);font-weight:700}
+.tw table:not(:has(.rc)) td:last-child{border-radius:0 12px 12px 0}
+.pl{box-shadow:inset 0 -2px 0 rgba(0,0,0,.1),0 3px 6px rgba(5,60,58,.2)}
 </style>
 </head>
 <body>
@@ -159,8 +174,8 @@ const pl=s=>s==="-"?"-":`<span class="pl pl-${PC[s]||"y"}">${s}</span>`,opts=(a,
 const late=e=>e.cs&&e.cs.next<TODAY,alert_=e=>e.cs&&(e.cs.kond==="Rawat inap"||e.cs.kond==="Tidak terkontrol");
 $("fJ").innerHTML=opts(["Semua Jabatan",...JOBS]);$("mK").innerHTML=opts(KL);$("mR").innerHTML=opts(KES);$("tF").innerHTML=opts(FT.map(f=>f[0]));
 $("kX").innerHTML=[...KRON.map(x=>`<option value="Kronis|${x}">Kronis – ${x}</option>`),...KRIT.map(x=>`<option value="Kritis|${x}">Kritis – ${x}</option>`)].join("");$("kC").innerHTML=opts(KOND);
-const TABS=[["dash","🏠 Dashboard"],["mcu","🩺 Pelaksanaan MCU"],["tem","⚠ Temuan MCU"],["cas","❤ Sakit Kronis & Kritis"],["ros","🗓 Roster Forklift & Merlo"],["sim","🪪 Pengajuan SIMPER"],["dat","📄 Data & Excel"]];
-$("nav").innerHTML=TABS.map((t,i)=>`<button data-t="${t[0]}" class="${i?"":"on"}">${t[1]}</button>`).join("");
+const TABS=[['dash','Dashboard','<svg class="i" viewBox="0 0 24 24"><path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/></svg>'],['mcu','Pelaksanaan MCU','<svg class="i" viewBox="0 0 24 24"><path d="M22 12h-4l-3 8-6-16-3 8H2"/></svg>'],['tem','Temuan MCU','<svg class="i" viewBox="0 0 24 24"><path d="M12 3l10 18H2zM12 10v4M12 17v1"/></svg>'],['cas','Sakit Kronis & Kritis','<svg class="i" viewBox="0 0 24 24"><path d="M12 21C-6 9 6-3 12 6c6-9 18 3 0 15z"/></svg>'],['ros','Roster Forklift & Merlo','<svg class="i" viewBox="0 0 24 24"><path d="M4 5h16v16H4zM4 10h16M8 3v4M16 3v4"/></svg>'],['sim','Pengajuan SIMPER','<svg class="i" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 10h4M7 14h6M16 10v4"/></svg>'],['dat','Data & Excel','<svg class="i" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4M9 13h6M9 17h6"/></svg>']];
+$("nav").innerHTML=TABS.map((t,i)=>`<button data-t="${t[0]}" class="${i?"":"on"}">${t[2]}${t[1]}</button>`).join("");
 function fE(){const j=$("fJ").value,c=$("fC").value,m=$("fM").value,q=$("fQ").value.toLowerCase();return E.filter(e=>(j==="Semua Jabatan"||e.jab===j)&&(c==="Semua Kondisi"||(c==="Sakit Kronis"?e.cs&&e.cs.kat==="Kronis":c==="Sakit Kritis"?e.cs&&e.cs.kat==="Kritis":!e.cs))&&(m==="Semua Status MCU"||e.mcu.st===m)&&(!q||e.nama.toLowerCase().includes(q)||e.id.toLowerCase().includes(q)))}
 const TM=es=>es.flatMap(e=>e.tem.map((t,i)=>({e,t,i})));
 const mg=l=>{const n=l.length,c=s=>l.filter(e=>e.mcu.st===s).length,k=s=>l.filter(e=>e.mcu.st==="Sudah"&&e.kes===s).length;return{n,s:c("Sudah"),t:c("Terjadwal"),b:c("Belum"),f:k(KES[0]),fc:k(KES[1]),fp:k(KES[2]),u:k(KES[3]),a:n?c("Sudah")/n*100:0}};
@@ -344,7 +359,7 @@ function intro(){const tm=ROS.months.find(x=>x.y===TODAY.getFullYear()&&x.m===TO
  return `<div class="ks" style="grid-template-columns:repeat(3,1fr)">${kp("ROSTER FORKLIFT & MERLO",ROS.ops.length+" operator","Hari ini: Shift I "+c("S1")+" · Shift II "+c("S2")+" · Cuti "+c("I")+" · Off "+c("E"),"#0284c7")}${kp("PENGAJUAN SIMPER",SIM.length,"Belum test "+cn("Belum test")+" · Belum ada keterangan "+cn("Belum ada keterangan")+" · Lulus belum terbit "+cn("Lulus, belum terbit"),"#4f46e5")}${kp("SIMPER PERLU CEK DATA",SIM.filter(x=>x.cat||x.mirip).length,"ada catatan / nama mirip","#7c3aed")}</div><h3 style="margin:0 0 8px">Pemantauan Kesehatan: Sakit Kritis &amp; Kronis, Temuan MCU, Pelaksanaan MCU</h3>`}
 
 const LOCK=["dat"];let PENDING=null;
-function paintNav(){document.querySelectorAll("#nav button").forEach(b=>{const t=b.dataset.t,lab=TABS.find(x=>x[0]===t)[1];b.textContent=(!USER&&LOCK.includes(t)?"🔒 ":"")+lab})}
+function paintNav(){document.querySelectorAll("#nav button").forEach(b=>{const t=b.dataset.t,tab=TABS.find(x=>x[0]===t);b.innerHTML=tab[2]+tab[1]+(!USER&&LOCK.includes(t)?" 🔒":"")})}
 function setUser(u){USER=u;CAN=!!u&&u.role==="admin";document.body.classList.toggle("ro",!CAN);$("usr").innerHTML=u?esc(u.username)+" ("+u.role+") <button class=\"bt w\" style=\"padding:3px 10px\" onclick=\"logout()\">Keluar</button>":"Mode lihat saja <button class=\"bt w\" style=\"padding:3px 10px\" onclick=\"showLogin()\">Login</button>";$("login").style.display="none";paintNav()}
 function showLogin(){$("login").style.display="flex";$("lgE").textContent=""}
 window.cancelLogin=()=>{$("login").style.display="none";PENDING=null};
