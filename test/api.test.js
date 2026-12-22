@@ -149,3 +149,22 @@ test("impor Excel: simpan, ulang tanpa duplikat, validasi", async () => {
   assert.equal(e.cs.dx, "Diabetes Mellitus");
   assert.equal(body.ros.months.find((m) => m.y === 2027).rows["OPERATOR BARU"][4], "S1");
 });
+
+test("scan MCU: simpan terintegrasi, ulang tidak menggandakan, hanya admin", async () => {
+  const body = { karyawan: { id: "xx00001", nama: "Contoh", jab: "Welder", umur: "41", lok: "" }, mcu: { d: "2026-03-05", kl: "Klinik", kes: "Fit dengan catatan" }, temuan: [{ f: "Gula darah tinggi – GDP 140", cat: "Metabolik", sev: "Berat" }] };
+  assert.equal((await call("POST", "/api/health/mcu-scan", body, "anon")).status, 401);
+  await call("POST", "/api/login", { username: "tamu", password: "rahasia-tamu-1" }, "tamu");
+  assert.equal((await call("POST", "/api/health/mcu-scan", body, "tamu")).status, 403);
+  assert.equal((await call("POST", "/api/health/mcu-scan", body)).status, 200);
+  const emp = async () => (await call("GET", "/api/data")).body.health.find((e) => e.id === "XX00001");
+  await call("POST", "/api/health/op", { t: "tl", fid: (await emp()).tem[0].id, v: "Selesai" });
+  body.temuan[0].f = "Gula darah tinggi – GDP 150";
+  assert.equal((await call("POST", "/api/health/mcu-scan", body)).status, 200);
+  let e = await emp();
+  assert.deepEqual([e.mcu.st, e.mcu.d, e.kes, e.tem.length, e.tem[0].f, e.tem[0].tl, e.cs], ["Sudah", "2026-03-05", "Fit dengan catatan", 1, "Gula darah tinggi – GDP 150", "Selesai", null]);
+  // scan lama tidak menimpa MCU yang lebih baru
+  await call("POST", "/api/health/mcu-scan", { ...body, mcu: { d: "2025-01-01", kl: "Lama", kes: "Fit" }, temuan: [], kasus: { kat: "Kronis", dx: "Diabetes Mellitus", kond: "Terkontrol" } });
+  e = await emp();
+  assert.deepEqual([e.mcu.d, e.kes, e.cs.kat], ["2026-03-05", "Fit dengan catatan", "Kronis"]);
+  assert.equal((await call("POST", "/api/health/mcu-scan", { ...body, mcu: { d: "", kes: "Fit" } })).status, 400);
+});

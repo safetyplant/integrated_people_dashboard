@@ -19,6 +19,11 @@ Arsitektur: `public/` (front-end statis) → `app.js` (REST API Express) → **N
 └── .github/workflows/ci.yml
 ```
 
+## Scan MCU (Data & Excel > Scan MCU, khusus admin)
+Unggah PDF/foto hasil MCU -> data dibaca di browser (teks PDF; halaman berupa gambar dibaca OCR, maksimal 8 halaman) -> periksa di pratinjau -> Simpan. Terisi: karyawan, pelaksanaan MCU, temuan, dan Dashboard. Aturan pembacaan mengikuti format laporan Klinik Ultra Medica; format klinik lain perlu dicek lebih teliti. Pustaka (pdf.js, Tesseract) ada di `public/vendor/`. CSP memerlukan `wasm-unsafe-eval` untuk OCR.
+
+File asli roster "ROSTER OPERATOR FORKLIFT & MERLO" bisa diunggah lewat Data & Excel.
+
 ## Akses & login
 | Siapa | Bisa |
 |---|---|

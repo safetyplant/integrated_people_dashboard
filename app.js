@@ -53,7 +53,7 @@ export function createApp(db, { secret, production = false, publicDir, adminEnv 
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",
       "X-Robots-Tag": "noindex, nofollow",
-      "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+      "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
     });
     next();
   });
@@ -320,6 +320,40 @@ export function createApp(db, { secret, production = false, publicDir, adminEnv 
     kasus: "INSERT INTO h_cases(employee_id,kategori,diagnosis,kondisi,kontrol_terakhir,kontrol_berikutnya) SELECT id,kategori,diagnosis,kondisi,ctrl,nxt FROM jsonb_to_recordset($1::jsonb) AS t(id text,kategori text,diagnosis text,kondisi text,ctrl date,nxt date) ON CONFLICT (employee_id) DO UPDATE SET kategori=EXCLUDED.kategori,diagnosis=EXCLUDED.diagnosis,kondisi=EXCLUDED.kondisi,kontrol_terakhir=EXCLUDED.kontrol_terakhir,kontrol_berikutnya=EXCLUDED.kontrol_berikutnya",
     simper: "INSERT INTO simper_requests(nama,nrp,jabatan,units,status,catatan,mirip) SELECT nama,nrp,jabatan,units,status,catatan,mirip FROM jsonb_to_recordset($1::jsonb) AS t(nama text,nrp text,jabatan text,units jsonb,status text,catatan text,mirip text) ON CONFLICT (nrp) DO UPDATE SET nama=EXCLUDED.nama,jabatan=EXCLUDED.jabatan,units=EXCLUDED.units,status=EXCLUDED.status,catatan=EXCLUDED.catatan,mirip=EXCLUDED.mirip,updated_at=now()",
   };
+  // Hasil scan MCU yang sudah divalidasi: karyawan + MCU + temuan (+ kasus) dalam satu pernyataan (atomik).
+  app.post("/api/health/mcu-scan", needAdmin, wrap(async (req, res) => {
+    const b = req.body || {};
+    const e = IMPORT.karyawan(b.karyawan || {}), m = IMPORT.mcu({ ...b.mcu, id: e.id, st: "Sudah" });
+    if (!Array.isArray(b.temuan) || b.temuan.length > 50) throw bad("temuan harus berupa daftar (maksimal 50)");
+    const base = (s) => s.split(" – ")[0];
+    const tem = [...new Map(b.temuan.map((t) => { const r = IMPORT.temuan({ ...t, id: e.id, d: m.tanggal }); return [base(r.temuan), r]; })).values()];
+    const c = b.kasus ? IMPORT.kasus({ ...b.kasus, id: e.id }) : null;
+    const month = new Date().getMonth();
+    await q(`WITH emp AS (
+        INSERT INTO h_employees(id,nama,jabatan,umur,lokasi) VALUES($1,$2,$3,$4::int,$5)
+        ON CONFLICT (id) DO UPDATE SET nama=EXCLUDED.nama,jabatan=EXCLUDED.jabatan,umur=COALESCE(EXCLUDED.umur,h_employees.umur),lokasi=COALESCE(NULLIF(EXCLUDED.lokasi,''),h_employees.lokasi)
+        RETURNING id),
+      mcu AS (
+        INSERT INTO h_mcu(employee_id,status,tanggal,penyedia,kesimpulan) SELECT id,'Sudah',$6::date,$7,$8 FROM emp
+        ON CONFLICT (employee_id) DO UPDATE SET status=EXCLUDED.status,tanggal=EXCLUDED.tanggal,penyedia=EXCLUDED.penyedia,kesimpulan=EXCLUDED.kesimpulan
+        WHERE h_mcu.status<>'Sudah' OR h_mcu.tanggal IS NULL OR h_mcu.tanggal<=EXCLUDED.tanggal),
+      t AS (SELECT * FROM jsonb_to_recordset($9::jsonb) AS x(temuan text,kategori text,tingkat text)),
+      upd AS (
+        UPDATE h_findings f SET temuan=t.temuan,kategori=t.kategori,tingkat=t.tingkat FROM t
+        WHERE f.employee_id=$1 AND f.tanggal=$6::date AND split_part(f.temuan,' – ',1)=split_part(t.temuan,' – ',1)),
+      ins AS (
+        INSERT INTO h_findings(employee_id,temuan,kategori,tingkat,tanggal) SELECT emp.id,t.temuan,t.kategori,t.tingkat,$6::date FROM emp, t
+        WHERE NOT EXISTS (SELECT 1 FROM h_findings f WHERE f.employee_id=$1 AND f.tanggal=$6::date AND split_part(f.temuan,' – ',1)=split_part(t.temuan,' – ',1))),
+      cs AS (
+        INSERT INTO h_cases(employee_id,kategori,diagnosis,kondisi,kontrol_terakhir,kontrol_berikutnya,bulanan)
+        SELECT id,$10::text,$11,$12,$6::date,current_date+30,$13::jsonb FROM emp WHERE $10::text IS NOT NULL
+        ON CONFLICT (employee_id) DO UPDATE SET kategori=EXCLUDED.kategori,diagnosis=EXCLUDED.diagnosis,kondisi=EXCLUDED.kondisi)
+      SELECT id FROM emp`,
+      [e.id, e.nama, e.jabatan, e.umur, e.lokasi, m.tanggal, m.penyedia, m.kesimpulan, JSON.stringify(tem),
+        c?.kategori ?? null, c?.diagnosis ?? null, c?.kondisi ?? null, JSON.stringify(Array.from({ length: 12 }, (_, i) => (i > month ? 3 : 0)))]);
+    await audit(req, "health.mcu-scan", { id: e.id, temuan: tem.length });
+    res.json({ ok: true, temuan: tem.length });
+  }));
   app.post("/api/import", needAdmin, wrap(async (req, res) => {
     const { dataset, rows } = req.body;
     if (!Object.hasOwn(IMPORT, dataset)) throw bad("Dataset tidak dikenal");
