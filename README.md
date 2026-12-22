@@ -27,6 +27,9 @@ File asli roster "ROSTER OPERATOR FORKLIFT & MERLO" bisa diunggah lewat Data & E
 ## Pengingat MCU tahunan
 MCU dianggap berlaku 1 tahun. Karyawan yang jatuh temponya dalam 30 hari (bisa diubah ke 60/90 di halaman) atau sudah lewat diberi keterangan "Segera MCU" dan otomatis masuk Daftar Pengajuan MCU. Daftar ini dihitung dari data MCU, tidak disimpan terpisah.
 
+## Unduh PDF
+Di menu Data & Excel (perlu login): Pengajuan SIMPER (A4 tegak, semua data) dan Roster (A4 mendatar, bulan yang dipilih), masing-masing satu lembar.
+
 ## Akses & login
 | Siapa | Bisa |
 |---|---|

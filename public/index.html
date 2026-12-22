@@ -162,6 +162,7 @@ nav{min-width:0;gap:8px}nav button{padding:8px 14px}
 <script src="/vendor/chart.umd.js"></script>
 <script src="/excel.js"></script>
 <script src="/mcu.js"></script>
+<script src="/cetak.js"></script>
 <script>
 const $=id=>document.getElementById(id),TODAY=(()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),d.getDate())})(),DAY=864e5;
 const JOBS=["Mekanik","Tireman","STD","Operator Alat Angkat","Operator Limbah","Welder","Washingman","Staff"],CNT=[18,12,14,16,14,16,12,38];
@@ -247,6 +248,12 @@ window.xlDue=()=>save("Pengajuan_MCU",[{name:"Pengajuan MCU",rows:[["No","NRP","
 const dueCard=es=>{const L=dueList(es);return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h3>Daftar Pengajuan MCU (${L.length})</h3><div style="display:flex;gap:8px;align-items:center"><label style="margin:0;white-space:nowrap">Ingatkan sejak</label><select onchange="setMW(this.value)" style="width:auto" aria-label="Batas pengingat">${[30,60,90].map(n=>`<option value="${n}"${n===MW?" selected":""}>${n} hari sebelumnya</option>`).join("")}</select>${CAN&&L.length?'<button class="bt" onclick="xlDue()">Unduh Excel</button>':""}</div></div>
  <p style="color:var(--mu);margin:0 0 8px">Terisi otomatis: karyawan yang MCU terakhirnya hampir atau sudah berumur 1 tahun. Nama hilang dari daftar setelah hasil MCU baru disimpan atau statusnya diubah menjadi Terjadwal.</p>
  ${table("due",["NRP","Nama","Jabatan","MCU terakhir","Jatuh tempo","Sisa waktu","Keterangan"],L.map(e=>`<tr><td><b>${esc_(e.id)}</b></td><td>${esc_(e.nama)}</td><td>${esc_(e.jab)}</td><td>${fd(e.mcu.d)}</td><td>${fd(due(e).d)}</td><td>${sisa(due(e).left)}</td><td>${dueNote(e)}</td></tr>`),15)}</div>`};
+const pdfErr=e=>alert("PDF gagal dibuat: "+e.message);
+window.pdfSim=()=>CETAK.simper(SIM,"",SST,"Pengajuan_SIMPER_"+iso(TODAY)+".pdf").catch(pdfErr);
+const pdfCard=()=>{const mo=curM();return `<div class="card"><h3>Unduh PDF (1 lembar A4)</h3><div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center"><button class="bt" onclick="pdfSim()"${SIM.length?"":" disabled"}>PDF Pengajuan SIMPER</button>${mo?`<span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${msel(mo)}<button class="bt" onclick="pdfRos()">PDF Roster</button></span>`:""}</div></div>`};
+window.pdfRos=()=>{const mo=curM(),im=inMap(),n=dim(mo.y,mo.m);
+  CETAK.roster({bulan:mlab(mo),days:Array.from({length:n},(_,i)=>{const w=new Date(mo.y,mo.m,i+1).getDay();return{n:i+1,huruf:DW[w],minggu:!w}}),
+    ops:ROS.ops.map(o=>({nama:o,cells:Array.from({length:n},(_,i)=>({kode:(mo.rows[o]||[])[i]||"",in:!!(im[mo.y+"-"+mo.m+"-"+o]||[])[i]}))}))},`Roster_Forklift_Merlo_${mo.y}-${String(mo.m+1).padStart(2,"0")}.pdf`).catch(pdfErr)};
 window.goScan=()=>{KT="scan";show("dat")};
 const scanBtn=()=>CAN?`<div class="card"><button class="bt" onclick="goScan()">Unggah scan MCU</button> <span class="ms">Terisi otomatis dari PDF / foto, diperiksa dulu sebelum disimpan.</span></div>`:"";
 window.fill=(f,id)=>{KT="inp";show("dat");$(f).value=id};
@@ -349,7 +356,7 @@ function xlHtml(){const file=(k,lb)=>`<label class="bt" style="display:inline-bl
 function rDat(){if(!CAN)KT="xl";const msg=XM;XM="";
   const T=[["xl","Unggah & unduh Excel"],...(CAN?[["scan","Scan MCU"],["inp","Input kesehatan"],["emp","Karyawan"],["sim","Pengajuan SIMPER"],["ros","Roster Forklift & Merlo"],["io","Cadangan JSON"]]:[])];
   $("sub").innerHTML=T.map(([k,l])=>`<button class="bt${KT===k?"":" w"}" onclick="KT='${k}';draw()">${l}</button>`).join("");
-  $("xl").innerHTML=KT==="xl"?xlHtml():"";$("scan").innerHTML=KT==="scan"?MCU.html():"";$("inp").style.display=KT==="inp"?"":"none";
+  $("xl").innerHTML=KT==="xl"?pdfCard()+xlHtml():"";$("scan").innerHTML=KT==="scan"?MCU.html():"";$("inp").style.display=KT==="inp"?"":"none";
   if(KT==="xl"||KT==="inp"||KT==="scan")$("kel").innerHTML="";else rKel(msg)}
 function rKel(msg){$("kel").innerHTML=(KT==="sim"?kSim(msg):KT==="ros"?kRos(msg):KT==="emp"?kEmp(msg):kIo(msg))}
 function kSim(msg){const e=SE>=0?SIM[SE]:{nama:"",nrp:"",jab:"MEKANIK",unit:[],status:"Belum test",cat:"",mirip:""},us=[...new Set(SIM.flatMap(x=>x.unit))],L=SIM.map((x,i)=>({x,i})).filter(({x})=>!KQ||(x.nama+x.nrp).toLowerCase().includes(KQ.toLowerCase()));
