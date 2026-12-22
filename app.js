@@ -39,7 +39,7 @@ const pad = (n) => String(n).padStart(2, "0");
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 const empId = (v) => { const s = txt(v, "ID karyawan", { max: 40 }); if (!/^[A-Za-z0-9._-]+$/.test(s)) throw bad("ID hanya boleh huruf, angka, titik, minus, garis bawah"); return s.toUpperCase(); };
 
-export function createApp(db, { secret, production = false, publicDir } = {}) {
+export function createApp(db, { secret, production = false, publicDir, adminEnv = null } = {}) {
   if (!secret || secret.length < 32) throw new Error("secret minimal 32 karakter");
   const app = express();
   const q = (t, p) => db.query(t, p || []);
@@ -78,21 +78,36 @@ export function createApp(db, { secret, production = false, publicDir } = {}) {
   const needAdmin = (req, res, next) => (req.user && req.user.role === "admin" ? next() : res.status(req.user ? 403 : 401).json({ error: req.user ? "Akses ditolak: hanya admin yang boleh mengubah data" : "Belum login" }));
   const audit = (req, action, detail) => q("INSERT INTO audit_log(username,action,detail) VALUES($1,$2,$3::jsonb)", [req.user?.username || null, action, JSON.stringify(detail || {})]).catch(() => {});
 
+  const sameStr = (a, b) => crypto.timingSafeEqual(crypto.createHash("sha256").update(String(a)).digest(), crypto.createHash("sha256").update(String(b)).digest());
   const fails = new Map();
-  const dummy = bcrypt.hashSync("dummy-password", 10);
+  let dummy; // dibuat saat login pertama, agar server cepat menyala
+  app.get("/api/health", wrap(async (req, res) => {
+    try { await q("SELECT 1 AS ok"); res.json({ ok: true, db: true, node: process.version }); }
+    catch (e) { res.status(503).json({ ok: false, db: false, error: String(e && e.message).slice(0, 200), node: process.version }); }
+  }));
   app.post("/api/login", wrap(async (req, res) => {
     const username = txt(req.body.username, "Username", { max: 60 }).toLowerCase();
     const key = req.ip + "|" + username, f = fails.get(key);
     if (f && f.n >= 5 && Date.now() - f.t < 600000) throw new HttpError(429, "Terlalu banyak percobaan. Coba lagi 10 menit lagi.");
-    const rows = await q("SELECT username,pw_hash,role FROM users WHERE username=$1", [username]);
-    const ok = bcrypt.compareSync(String(req.body.password ?? ""), rows[0] ? rows[0].pw_hash : dummy) && rows[0];
-    if (!ok) {
+    // 1) akun admin dari Environment Variables (ADMIN_USERNAME / ADMIN_PASSWORD) di hosting
+    let who = null;
+    if (adminEnv && adminEnv.username && adminEnv.password) {
+      const u = sameStr(username, String(adminEnv.username).toLowerCase()), pw = sameStr(req.body.password ?? "", adminEnv.password);
+      if (u && pw) who = { username: String(adminEnv.username).toLowerCase(), role: "admin" };
+    }
+    // 2) akun di tabel users (admin / viewer)
+    if (!who) {
+      dummy ||= bcrypt.hashSync("dummy-password", 10);
+      const rows = await q("SELECT username,pw_hash,role FROM users WHERE username=$1", [username]);
+      if (bcrypt.compareSync(String(req.body.password ?? ""), rows[0] ? rows[0].pw_hash : dummy) && rows[0]) who = { username: rows[0].username, role: rows[0].role };
+    }
+    if (!who) {
       fails.set(key, { n: (f && Date.now() - f.t < 600000 ? f.n : 0) + 1, t: Date.now() });
       throw new HttpError(401, "Username atau password salah");
     }
     fails.delete(key);
-    res.cookie("ipd", sign({ u: rows[0].username, r: rows[0].role, exp: Date.now() + 7 * 864e5 }), { httpOnly: true, sameSite: "lax", secure: production, maxAge: 7 * 864e5, path: "/" });
-    res.json({ user: { username: rows[0].username, role: rows[0].role } });
+    res.cookie("ipd", sign({ u: who.username, r: who.role, exp: Date.now() + 7 * 864e5 }), { httpOnly: true, sameSite: "lax", secure: production, maxAge: 7 * 864e5, path: "/" });
+    res.json({ user: who });
   }));
   app.post("/api/logout", (req, res) => { res.clearCookie("ipd", { path: "/" }); res.json({ ok: true }); });
   app.get("/api/me", needUser, (req, res) => res.json({ user: req.user }));
@@ -135,7 +150,7 @@ export function createApp(db, { secret, production = false, publicDir } = {}) {
       };
     });
   }
-  app.get("/api/data", needUser, wrap(async (req, res) => {
+  app.get("/api/data", wrap(async (req, res) => {
     const [ros, sim, health] = await Promise.all([getRoster(), getSimper(), getHealth()]);
     res.json({ ros, sim, health });
   }));
@@ -286,6 +301,47 @@ export function createApp(db, { secret, production = false, publicDir } = {}) {
     } else throw bad("Jenis operasi tidak dikenal");
     await audit(req, "health." + t, { id: b.id || b.fid });
     res.json({ ok: true });
+  }));
+
+  // ---------- impor Excel ----------
+  const IMPORT = {
+    karyawan: (b) => ({ id: empId(b.id), nama: txt(b.nama, "Nama", { max: 120 }), jabatan: txt(b.jab, "Jabatan", { max: 80 }), umur: b.umur === "" || b.umur == null ? null : int(b.umur, 15, 80, "Umur"), lokasi: txt(b.lok, "Lokasi", { max: 120, req: false }) }),
+    mcu: (b) => { const status = oneOf(b.st, ENUM.MCU, "Status MCU"); return { id: empId(b.id), status, tanggal: dateStr(b.d, "Tanggal", status === "Belum"), penyedia: txt(b.kl, "Penyedia", { max: 120, req: false }), kesimpulan: status === "Sudah" ? oneOf(b.kes || "Fit", ENUM.KES, "Kesimpulan") : "-" }; },
+    temuan: (b) => ({ id: empId(b.id), temuan: txt(b.f, "Temuan", { max: 160 }), kategori: txt(b.cat, "Kategori", { max: 80, req: false }), tingkat: oneOf(b.sev, ENUM.SEV, "Tingkat"), tanggal: dateStr(b.d, "Tanggal", true), tl: oneOf(b.tl || "Belum", ENUM.TL, "Tindak lanjut") }),
+    kasus: (b) => ({ id: empId(b.id), kategori: oneOf(b.kat, ENUM.KAT, "Kategori"), diagnosis: txt(b.dx, "Diagnosis", { max: 160 }), kondisi: oneOf(b.kond, ENUM.KOND, "Kondisi"), ctrl: dateStr(b.ctrl, "Kontrol terakhir", true), nxt: dateStr(b.next, "Kontrol berikutnya", true) }),
+    simper: (b) => { const o = simBody(b); return { nama: o.nama, nrp: o.nrp, jabatan: o.jab, units: o.unit, status: o.status, catatan: o.cat, mirip: o.mirip }; },
+    roster: (b) => { const d = dateStr(b.d, "Tanggal"), code = String(b.code ?? ""); if (code) oneOf(code, ENUM.CODE, "Kode"); return { op: txt(b.op, "Operator", { max: 80 }).toUpperCase(), d, code }; },
+  };
+  const KEY = { karyawan: (r) => r.id, mcu: (r) => r.id, temuan: (r) => [r.id, r.temuan, r.tanggal].join("|"), kasus: (r) => r.id, simper: (r) => r.nrp, roster: (r) => r.op + "|" + r.d };
+  const SQL = {
+    karyawan: "INSERT INTO h_employees(id,nama,jabatan,umur,lokasi) SELECT id,nama,jabatan,umur,lokasi FROM jsonb_to_recordset($1::jsonb) AS t(id text,nama text,jabatan text,umur int,lokasi text) ON CONFLICT (id) DO UPDATE SET nama=EXCLUDED.nama,jabatan=EXCLUDED.jabatan,umur=EXCLUDED.umur,lokasi=EXCLUDED.lokasi",
+    mcu: "INSERT INTO h_mcu(employee_id,status,tanggal,penyedia,kesimpulan) SELECT id,status,tanggal,penyedia,kesimpulan FROM jsonb_to_recordset($1::jsonb) AS t(id text,status text,tanggal date,penyedia text,kesimpulan text) ON CONFLICT (employee_id) DO UPDATE SET status=EXCLUDED.status,tanggal=EXCLUDED.tanggal,penyedia=EXCLUDED.penyedia,kesimpulan=EXCLUDED.kesimpulan",
+    temuan: "WITH t AS (SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(id text,temuan text,kategori text,tingkat text,tanggal date,tl text)), u AS (UPDATE h_findings f SET kategori=t.kategori,tingkat=t.tingkat,tindak_lanjut=t.tl FROM t WHERE f.employee_id=t.id AND f.temuan=t.temuan AND f.tanggal IS NOT DISTINCT FROM t.tanggal) INSERT INTO h_findings(employee_id,temuan,kategori,tingkat,tanggal,tindak_lanjut) SELECT id,temuan,kategori,tingkat,tanggal,tl FROM t WHERE NOT EXISTS (SELECT 1 FROM h_findings f WHERE f.employee_id=t.id AND f.temuan=t.temuan AND f.tanggal IS NOT DISTINCT FROM t.tanggal)",
+    kasus: "INSERT INTO h_cases(employee_id,kategori,diagnosis,kondisi,kontrol_terakhir,kontrol_berikutnya) SELECT id,kategori,diagnosis,kondisi,ctrl,nxt FROM jsonb_to_recordset($1::jsonb) AS t(id text,kategori text,diagnosis text,kondisi text,ctrl date,nxt date) ON CONFLICT (employee_id) DO UPDATE SET kategori=EXCLUDED.kategori,diagnosis=EXCLUDED.diagnosis,kondisi=EXCLUDED.kondisi,kontrol_terakhir=EXCLUDED.kontrol_terakhir,kontrol_berikutnya=EXCLUDED.kontrol_berikutnya",
+    simper: "INSERT INTO simper_requests(nama,nrp,jabatan,units,status,catatan,mirip) SELECT nama,nrp,jabatan,units,status,catatan,mirip FROM jsonb_to_recordset($1::jsonb) AS t(nama text,nrp text,jabatan text,units jsonb,status text,catatan text,mirip text) ON CONFLICT (nrp) DO UPDATE SET nama=EXCLUDED.nama,jabatan=EXCLUDED.jabatan,units=EXCLUDED.units,status=EXCLUDED.status,catatan=EXCLUDED.catatan,mirip=EXCLUDED.mirip,updated_at=now()",
+  };
+  app.post("/api/import", needAdmin, wrap(async (req, res) => {
+    const { dataset, rows } = req.body;
+    if (!Object.hasOwn(IMPORT, dataset)) throw bad("Dataset tidak dikenal");
+    if (!Array.isArray(rows) || !rows.length || rows.length > 1000) throw bad("rows harus berisi 1-1000 baris");
+    const map = new Map();
+    rows.forEach((b, i) => {
+      try { const r = IMPORT[dataset](b || {}); map.set(KEY[dataset](r), r); }
+      catch (e) { if (e instanceof HttpError) throw bad(`Baris ${b?.row ?? i + 2}: ${e.message}`); throw e; }
+    });
+    const data = [...map.values()], json = JSON.stringify(data);
+    if (["mcu", "temuan", "kasus"].includes(dataset)) {
+      const miss = await q("SELECT DISTINCT t.id FROM jsonb_to_recordset($1::jsonb) AS t(id text) WHERE NOT EXISTS (SELECT 1 FROM h_employees e WHERE e.id=t.id) LIMIT 5", [json]);
+      if (miss.length) throw bad("ID belum ada di data karyawan: " + miss.map((r) => r.id).join(", "));
+    }
+    if (dataset === "roster") {
+      await q("INSERT INTO r_operators(name) SELECT DISTINCT op FROM jsonb_to_recordset($1::jsonb) AS t(op text) ON CONFLICT (name) DO NOTHING", [json]);
+      await q("INSERT INTO r_months(y,m) SELECT DISTINCT extract(year FROM d)::int, extract(month FROM d)::int - 1 FROM jsonb_to_recordset($1::jsonb) AS t(d date) ON CONFLICT DO NOTHING", [json]);
+      await q("DELETE FROM r_days r USING jsonb_to_recordset($1::jsonb) AS t(op text,d date,code text), r_operators o WHERE o.name=t.op AND r.operator_id=o.id AND r.d=t.d AND t.code=''", [json]);
+      await q("INSERT INTO r_days(operator_id,d,code) SELECT o.id,t.d,t.code FROM jsonb_to_recordset($1::jsonb) AS t(op text,d date,code text) JOIN r_operators o ON o.name=t.op WHERE t.code<>'' ON CONFLICT (operator_id,d) DO UPDATE SET code=EXCLUDED.code", [json]);
+    } else await q(SQL[dataset], [json]);
+    await audit(req, "import." + dataset, { n: data.length });
+    res.json({ saved: data.length });
   }));
 
   // ---------- statis ----------

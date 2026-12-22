@@ -24,14 +24,27 @@ test.before(async () => {
   const q = async (t, p) => (await pg.query(t, p)).rows;
   await seedAll(q, rd("seed.sample.json"), { healthDemo: rd("demo-health.json") });
   await q("INSERT INTO users(username,pw_hash,role) VALUES('admin',$1,'admin'),('tamu',$2,'viewer')", [bcrypt.hashSync("rahasia-admin-1", 4), bcrypt.hashSync("rahasia-tamu-1", 4)]);
-  const app = createApp({ query: q }, { secret: "x".repeat(40) });
+  const app = createApp({ query: q }, { secret: "x".repeat(40), adminEnv: { username: "Admin", password: "env-pass-123" } });
   server = http.createServer(app).listen(0);
   base = "http://127.0.0.1:" + server.address().port;
 });
 test.after(async () => { server.close(); await pg.close(); });
 
+test("health check tanpa login", async () => {
+  const r = await call("GET", "/api/health");
+  assert.equal(r.status, 200);
+  assert.equal(r.body.db, true);
+});
+
 test("login: wajib, salah ditolak, benar berhasil", async () => {
-  assert.equal((await call("GET", "/api/data")).status, 401);
+  assert.equal((await call("GET", "/api/data", null, "anon")).status, 200); // mode lihat terbuka
+  assert.equal((await call("POST", "/api/simper", { nama: "x", nrp: "x1" }, "anon")).status, 401); // ubah data butuh login
+  assert.equal((await call("GET", "/api/me", null, "anon")).status, 401);
+  assert.equal((await call("POST", "/api/login", { username: "ADMIN", password: "salah" }, "env")).status, 401);
+  assert.equal((await call("POST", "/api/login", { username: "ADMIN", password: "env-pass-123" }, "env")).body.user.role, "admin");
+  const envAdd = await call("POST", "/api/simper", { nama: "dari env", nrp: "ENV-1", status: "Belum test" }, "env");
+  assert.equal(envAdd.status, 200);
+  assert.equal((await call("DELETE", "/api/simper/" + envAdd.body.id, null, "env")).status, 200);
   assert.equal((await call("POST", "/api/login", { username: "admin", password: "salah" })).status, 401);
   assert.equal((await call("POST", "/api/login", { username: "admin", password: "rahasia-admin-1" })).status, 200);
   assert.equal((await call("POST", "/api/login", { username: "tamu", password: "rahasia-tamu-1" }, "tamu")).body.user.role, "viewer");
@@ -114,4 +127,25 @@ test("audit log tercatat & logout", async () => {
   const n = (await pg.query("SELECT count(*)::int AS n FROM audit_log")).rows[0].n;
   assert.ok(n > 5);
   await call("POST", "/api/logout", {}, "tamu");
+});
+
+test("impor Excel: simpan, ulang tanpa duplikat, validasi", async () => {
+  const imp = (dataset, rows, who) => call("POST", "/api/import", { dataset, rows }, who);
+  assert.equal((await imp("karyawan", [{ id: "x-1", nama: "Uji", jab: "Welder" }], "anon")).status, 401);
+  assert.equal((await imp("karyawan", [{ id: "x-1", nama: "Uji", jab: "Welder", umur: "30" }])).status, 200);
+  assert.equal((await imp("mcu", [{ id: "X-1", st: "Sudah", d: "2026-03-02", kes: "Fit" }])).status, 200);
+  const t = { id: "X-1", f: "Kelainan EKG", sev: "Ringan", d: "2026-03-02" };
+  assert.equal((await imp("temuan", [t])).status, 200);
+  assert.equal((await imp("temuan", [{ ...t, sev: "Berat" }])).status, 200);
+  assert.equal((await imp("kasus", [{ id: "X-1", kat: "Kronis", dx: "Diabetes Mellitus", kond: "Terkontrol" }])).status, 200);
+  assert.equal((await imp("simper", [{ nama: "uji", nrp: "imp-1", status: "Belum test" }])).status, 200);
+  assert.equal((await imp("roster", [{ op: "operator baru", d: "2027-01-05", code: "S1" }])).status, 200);
+  assert.equal((await imp("mcu", [{ id: "TIDAK-ADA", st: "Belum" }])).status, 400);
+  assert.equal((await imp("temuan", [{ ...t, sev: "Parah", row: 7 }])).body.error, "Baris 7: Tingkat tidak valid");
+  const { body } = await call("GET", "/api/data");
+  const e = body.health.find((x) => x.id === "X-1");
+  assert.equal(e.tem.length, 1);
+  assert.equal(e.tem[0].sev, "Berat");
+  assert.equal(e.cs.dx, "Diabetes Mellitus");
+  assert.equal(body.ros.months.find((m) => m.y === 2027).rows["OPERATOR BARU"][4], "S1");
 });
