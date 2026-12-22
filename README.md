@@ -1,6 +1,6 @@
 # Integrated People Dashboard – KPP Mining
 
-Aplikasi web. **Halaman dashboard dapat dilihat tanpa login**; **Kelola Data, Input Kesehatan, dan Data & Excel memerlukan login**:
+Aplikasi web dengan login untuk:
 - **Kesehatan karyawan**: sakit kritis & kronis, temuan MCU + tindak lanjut, pelaksanaan MCU
 - **Roster operator forklift & merlo** (shift S1/S2, off, cuti, penanda induksi)
 - **Pengajuan SIMPER** (status, rekap per unit)
@@ -19,21 +19,10 @@ Arsitektur: `public/` (front-end statis) → `app.js` (REST API Express) → **N
 └── .github/workflows/ci.yml
 ```
 
-## Akses & login
-| Siapa | Bisa |
-|---|---|
-| Tanpa login | Melihat Dashboard, Pelaksanaan MCU, Temuan MCU, Sakit Kronis & Kritis, Roster, Pengajuan SIMPER |
-| `viewer` (login) | Sama + Data & Excel |
-| `admin` (login) | Semua, termasuk Kelola Data & Input Kesehatan (mengubah data) |
-
-Akun admin utama = **`ADMIN_USERNAME` / `ADMIN_PASSWORD`** di Environment Variables Wasmer (dibaca langsung oleh server, tidak perlu ada di tabel `users`).
-Akun tambahan: `npm run user:add -- nama passwordkuat123 viewer` (disimpan di tabel `users`).
-Setelah mengubah Environment Variables, deploy ulang.
-
 ## 1. Siapkan Neon
 1. Buat project di https://console.neon.tech → salin **connection string** (`...?sslmode=require`).
 2. Salin `.env.example` → `.env`, isi `DATABASE_URL`, `SESSION_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`.
-3. Buat tabel + isi data awal (admin di tabel `users` opsional bila sudah memakai ADMIN_* di hosting):
+3. Buat tabel + isi data awal + admin pertama:
    ```bash
    npm install
    npm run db:init        # roster + SIMPER dari data/seed.json (jika ada)
@@ -68,13 +57,6 @@ wasmer deploy                    # deploy ulang agar secret terbaca
 ```
 Secret juga bisa diisi lewat dashboard Wasmer (App → Settings → Secrets).
 Cek halaman utama, login, lalu coba ubah satu data.
-
-## Jika muncul "Error 500" di Wasmer
-1. Buka `https://<app-anda>.wasmer.app/api/health`. Server sengaja tetap hidup saat konfigurasi salah dan menampilkan penyebabnya
-   (mis. `Secret belum diisi: DATABASE_URL`, atau `db:false` + pesan koneksi Neon).
-2. Lihat log: `wasmer app logs <nama-app>`.
-3. Pastikan secret sudah dibuat **dan app di-deploy ulang**: `wasmer app secrets list`, lalu `wasmer deploy`.
-4. Pastikan `DATABASE_URL` berakhiran `?sslmode=require` dan `npm run db:init` sudah dijalankan (tabel ada).
 
 ## Keamanan
 - Data kesehatan + NRP = data pribadi: pakai HTTPS (otomatis di Wasmer), password kuat, role `viewer` untuk yang hanya melihat.

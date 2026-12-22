@@ -39,7 +39,7 @@ const pad = (n) => String(n).padStart(2, "0");
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 const empId = (v) => { const s = txt(v, "ID karyawan", { max: 40 }); if (!/^[A-Za-z0-9._-]+$/.test(s)) throw bad("ID hanya boleh huruf, angka, titik, minus, garis bawah"); return s.toUpperCase(); };
 
-export function createApp(db, { secret, production = false, publicDir, adminEnv = null } = {}) {
+export function createApp(db, { secret, production = false, publicDir } = {}) {
   if (!secret || secret.length < 32) throw new Error("secret minimal 32 karakter");
   const app = express();
   const q = (t, p) => db.query(t, p || []);
@@ -78,35 +78,21 @@ export function createApp(db, { secret, production = false, publicDir, adminEnv 
   const needAdmin = (req, res, next) => (req.user && req.user.role === "admin" ? next() : res.status(req.user ? 403 : 401).json({ error: req.user ? "Akses ditolak: hanya admin yang boleh mengubah data" : "Belum login" }));
   const audit = (req, action, detail) => q("INSERT INTO audit_log(username,action,detail) VALUES($1,$2,$3::jsonb)", [req.user?.username || null, action, JSON.stringify(detail || {})]).catch(() => {});
 
-  const sameStr = (a, b) => crypto.timingSafeEqual(crypto.createHash("sha256").update(String(a)).digest(), crypto.createHash("sha256").update(String(b)).digest());
   const fails = new Map();
   const dummy = bcrypt.hashSync("dummy-password", 10);
-  app.get("/api/health", wrap(async (req, res) => {
-    try { await q("SELECT 1 AS ok"); res.json({ ok: true, db: true, node: process.version }); }
-    catch (e) { res.status(503).json({ ok: false, db: false, error: String(e && e.message).slice(0, 200), node: process.version }); }
-  }));
   app.post("/api/login", wrap(async (req, res) => {
     const username = txt(req.body.username, "Username", { max: 60 }).toLowerCase();
     const key = req.ip + "|" + username, f = fails.get(key);
     if (f && f.n >= 5 && Date.now() - f.t < 600000) throw new HttpError(429, "Terlalu banyak percobaan. Coba lagi 10 menit lagi.");
-    // 1) akun admin dari Environment Variables (ADMIN_USERNAME / ADMIN_PASSWORD) di hosting
-    let who = null;
-    if (adminEnv && adminEnv.username && adminEnv.password) {
-      const u = sameStr(username, String(adminEnv.username).toLowerCase()), pw = sameStr(req.body.password ?? "", adminEnv.password);
-      if (u && pw) who = { username: String(adminEnv.username).toLowerCase(), role: "admin" };
-    }
-    // 2) akun di tabel users (admin / viewer)
-    if (!who) {
-      const rows = await q("SELECT username,pw_hash,role FROM users WHERE username=$1", [username]);
-      if (bcrypt.compareSync(String(req.body.password ?? ""), rows[0] ? rows[0].pw_hash : dummy) && rows[0]) who = { username: rows[0].username, role: rows[0].role };
-    }
-    if (!who) {
+    const rows = await q("SELECT username,pw_hash,role FROM users WHERE username=$1", [username]);
+    const ok = bcrypt.compareSync(String(req.body.password ?? ""), rows[0] ? rows[0].pw_hash : dummy) && rows[0];
+    if (!ok) {
       fails.set(key, { n: (f && Date.now() - f.t < 600000 ? f.n : 0) + 1, t: Date.now() });
       throw new HttpError(401, "Username atau password salah");
     }
     fails.delete(key);
-    res.cookie("ipd", sign({ u: who.username, r: who.role, exp: Date.now() + 7 * 864e5 }), { httpOnly: true, sameSite: "lax", secure: production, maxAge: 7 * 864e5, path: "/" });
-    res.json({ user: who });
+    res.cookie("ipd", sign({ u: rows[0].username, r: rows[0].role, exp: Date.now() + 7 * 864e5 }), { httpOnly: true, sameSite: "lax", secure: production, maxAge: 7 * 864e5, path: "/" });
+    res.json({ user: { username: rows[0].username, role: rows[0].role } });
   }));
   app.post("/api/logout", (req, res) => { res.clearCookie("ipd", { path: "/" }); res.json({ ok: true }); });
   app.get("/api/me", needUser, (req, res) => res.json({ user: req.user }));
@@ -149,7 +135,7 @@ export function createApp(db, { secret, production = false, publicDir, adminEnv 
       };
     });
   }
-  app.get("/api/data", wrap(async (req, res) => {
+  app.get("/api/data", needUser, wrap(async (req, res) => {
     const [ros, sim, health] = await Promise.all([getRoster(), getSimper(), getHealth()]);
     res.json({ ros, sim, health });
   }));
